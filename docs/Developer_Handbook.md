@@ -1,7 +1,7 @@
 # 交換小幫手 開發技術手冊
 
 > 對象:想看懂、維護、修改這個專案的開發者(包含未來的自己)。
-> 版本:依 v1.0.14(2026-10-16)的程式內容撰寫。程式改了,這份手冊也要跟著改。
+> 版本:依 v1.0.15(2026-10-16)的程式內容撰寫。程式改了,這份手冊也要跟著改。
 > 原始碼目前沒有公開;文中提到的檔案路徑(例如 `core/src/...`、`docs/...`)都是指原始碼專案裡的位置。
 
 ---
@@ -191,7 +191,7 @@ app/src/main/kotlin/com/jerry/pgautotrade/app/
 | Activity | `MainActivity` | 使用者點 App 圖示 | Compose 首頁;按「授權螢幕擷取」→ 系統同意視窗 → 啟動擷取服務 |
 | 前景服務 | `ScreenCaptureService` | 使用者同意擷取後 | 持有 MediaProjection;通知列顯示「螢幕擷取」;通知上有「停止擷取」 |
 | 協助工具服務 | `ResearchAccessibilityService` | 使用者在系統設定開啟 | 常駐。顯示懸浮鈕、紅點、研究面板;提供 `dispatchGesture` |
-| FileProvider | `androidx.core.content.FileProvider` | 匯出問題回報時 | 把 zip 分享給 Gmail 等 |
+| FileProvider | `androidx.core.content.FileProvider` | 分享問題回報時 | 把 zip 分享給 LINE、Gmail 等 |
 
 `CaptureHub` 是同一個程序內共用的「擷取管線」入口:擷取服務建好時登記,停止時註銷;首頁的「螢幕擷取:已就緒 ✅」就是看它。
 
@@ -431,7 +431,20 @@ flowchart TD
                                  ← 安全停止當下的截圖+辨識證據;每次按「確定」的決策截圖(CONFIRM_DECISION)
   research/                      ← 研究面板錄製的語料
 ```
-保存 15 天後自動刪除(`Retention`)。使用者也可以用「設定 → 匯出問題回報資料」打包成 zip。
+保存 15 天後自動刪除(`Retention`)。
+
+**朋友回報問題**(`ReportExporter` + `core/logging/ReportBundle.kt`,v1.0.15;參考 PG_AutoGift `ShareBundle`):
+
+| 入口 | 內容 | 用途 |
+|---|---|---|
+| 首頁「上次結果」→「分享給開發者」(停止截圖視窗裡也有) | `說明.txt`(結果、停止原因代碼、細節、版本、機型、解析度、設定)+ 停止截圖與同名 json + 結束前一天內寫過的日誌 | 朋友遇到問題時一鍵傳給開發者 |
+| 設定 →「匯出問題回報資料」 | `說明.txt` + 最近 3 天日誌 + 全部診斷檔 | 需要更多資料時 |
+
+- **一個 zip**:LINE 一次只收一個檔案、也不收附帶文字,所以說明寫在 zip 裡的 `說明.txt`。
+- **檔名只用英數字**(`PG_AutoTrade_report_yyyyMMdd_HHmm.zip`):中文檔名在部分 App 與電腦端解壓會變亂碼。
+- 總大小上限 20MB,截圖先放;每次按確定的決策截圖(`CONFIRM_DECISION`)不放進「分享給開發者」(太大)。
+- 正常結束、手動停止也能分享(沒有截圖,只有日誌):「看起來怪怪的所以按了停止」只有日誌看得出來。
+- zip 放在 `cache/reports/`(`FileProvider` 授權 `${applicationId}.reports`),每次分享前清掉舊的。
 
 ### 10.2 主要事件
 
