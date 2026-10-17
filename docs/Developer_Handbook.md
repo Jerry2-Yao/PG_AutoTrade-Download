@@ -1,7 +1,7 @@
 # 交換小幫手 開發技術手冊
 
 > 對象:想看懂、維護、修改這個專案的開發者(包含未來的自己)。
-> 版本:依 v1.0.15(2026-10-16)的程式內容撰寫。程式改了,這份手冊也要跟著改。
+> 版本:依 v1.0.18(2026-10-17)的程式內容撰寫。程式改了,這份手冊也要跟著改。
 > 原始碼目前沒有公開;文中提到的檔案路徑(例如 `core/src/...`、`docs/...`)都是指原始碼專案裡的位置。
 
 ---
@@ -173,9 +173,11 @@ app/src/main/kotlin/com/jerry/pgautotrade/app/
   auto/AutoTradeController.kt    ← 自動交換主迴圈(把上面全部串起來)
   auto/FloatingControlOverlay.kt ← 懸浮鈕(待命「開始」按住 3 秒收起:按下輕震 + 旁邊倒數,收起時重震兩下 + 提示)
   auto/TapFlashOverlay.kt        ← 點擊紅點
+  auto/EndChimePlayer.kt         ← 結束提示音(對照表在 core 的 automation/EndChime.kt)
   gesture/AccessibilityGestureDispatcher.kt ← 真正呼叫 dispatchGesture
   logging/AppAudit.kt            ← 日誌檔位置
   setup/SystemSettingsLauncher.kt← 首頁跳系統設定(協助工具、省電白名單;各步都有退路)
+  setup/AccessibilityAutoRestore.kt ← 協助工具被系統關掉時,打開 App 自動開回來(需 adb 授權 WRITE_SECURE_SETTINGS)
   ui/                            ← Compose 畫面(首頁、設定、開發工具)
   research/ResearchController.kt、ResearchOverlay.kt ← 研究面板(錄製語料用)
 ```
@@ -253,7 +255,7 @@ app/src/main/kotlin/com/jerry/pgautotrade/app/
 
 | 狀態 | 主要檢查 |
 |---|---|
-| FriendProfile(好友頁) | 「現場交換」是綠字(結構;其他按鈕不管)+ 不是結果頁 |
+| FriendProfile(好友頁) | 「現場交換」是綠字(結構;其他按鈕不管)+ 不是結果頁 + 不是寶可夢列表 |
 | WaitingPartnerEntry(等待對方加入) | 交換畫面左上圖示 + 提示列 pHash |
 | PokemonSelection(寶可夢列表) | 返回箭頭 + 放大鏡 pHash |
 | PokemonSelected(明細,下一步) | 下一步 pHash + **下一步是亮綠**(沒被視窗蓋住) |
@@ -351,24 +353,31 @@ flowchart TD
 2. **穩定時間**:從第一次看到這個畫面起至少 0.8 秒才點(`minimumSettleMs`;太早點 PoGo 會沒反應,實測 0.6 秒不行)。
 3. 同時只有一個「待驗證的動作」(`pending`)。點完之後,要看到**比點擊更新的影格**轉到預期狀態,才算有效。
 4. 30 秒內沒轉到預期狀態 → `TRANSITION_TIMEOUT` 停止(`automation.actionEffectDeadlineMs`)。
-5. **重按**(只有兩種,其他動作一律不重試):
+5. **重按**(只有下列幾種,其他動作一律不重試):
    - 確定:按完 2 秒仍是 HIGH 綠色確定(**左上鈕是亮的**)、且期間**從沒看過**左上變灰/橘色取消/動畫/結果頁 → 重按,最多 5 次。
      重按前一刻安全閘發現畫面已變 → 視為前一次已生效,不停止。(重按橘色取消會**撤回確定**,所以規則很嚴)
      v1.0.10:伺服器慢時遊戲已收到確定、按鈕還綠著但左上變灰;舊版在這時重按,可能落地時剛好變橘色 → 撤回確定(2026-10-02 實機;之後發現遊戲也會自己取消確定,原因未完全確定)。
    - 確定被遊戲取消(變灰或橘色之後回到亮的綠色確定,畫面有「已取消」):當成新的確定畫面,照第一次的條件再按,一次交換最多 3 次(v1.0.11)。
      變灰只閃 1 張(狀態機沒轉到 ConfirmPending)就回到綠色時,最後一張灰色之後穩定超過 2 秒(兩張 HIGH 亮的綠色)也算被取消,一起算進 3 次(v1.0.14)。
    - 交換後的提示(新紀錄、新超級等級):按完 2 秒仍是同一種提示 → 再按,兩種合計一次交換最多 3 次。
+   - 第一隻寶可夢(v1.0.18):按完 5 秒仍是列表,且點擊之後**連續**至少兩張新鮮影格都是列表 → 再按,一次交換最多 2 次。
+     中間出現認不出的過場畫面時計數歸零(遊戲只是變慢,不重按);重按前一刻畫面已換 → 不送、繼續等前一次;重按時第一格找不到寶可夢也不算換完。
+     起因:2026-10-17 慢手機邊充電邊跑(電池 45°C),點擊送達但遊戲 38 秒停在列表 → `TRANSITION_TIMEOUT`。
 6. 完成 `maxTrades` 次(回到好友頁)→ `Finished(REACHED_TARGET)`。
 
 ### 7.5 結束方式
 
-| 結果 | 懸浮鈕 | 原因 |
-|---|---|---|
-| `FINISHED_TARGET` | 綠 ✓ | 達到設定數量 |
-| `FINISHED_NO_MORE_POKEMON` | 綠 ✓ | 列表第一格空白 |
-| `FINISHED_DAILY_LIMIT` | 綠 ✓ | 本日交換上限訊息 |
-| `USER_STOPPED` | 藍「開始」 | 使用者按懸浮鈕停止 |
-| `SAFETY_STOPPED` | 橘「!」 | 任何安全停止(`StopReason`,首頁「上次結果」有中文原因;有截圖時另有「查看停止時的畫面」) |
+| 結果 | 懸浮鈕 | 提示音 | 原因 |
+|---|---|---|---|
+| `FINISHED_TARGET` | 綠 ✓ | 正向 1 聲 | 達到設定數量 |
+| `FINISHED_NO_MORE_POKEMON` | 綠 ✓ | 正向 1 聲 | 列表第一格空白 |
+| `FINISHED_DAILY_LIMIT` | 綠 ✓ | 正向 2 聲 | 本日交換上限訊息 |
+| `USER_STOPPED` | 藍「開始」 | 不響 | 使用者按懸浮鈕停止 |
+| `SAFETY_STOPPED` | 橘「!」 | 警示 3 聲 | 任何安全停止(`StopReason`,首頁「上次結果」有中文原因;有截圖時另有「查看停止時的畫面」) |
+
+**結束提示音**(v1.0.17):對照表在 `core/automation/EndChime.kt`(有單元測試),播放在 `app/auto/EndChimePlayer.kt`
+(`ToneGenerator` + `STREAM_NOTIFICATION`:遊戲音樂常被關掉,所以不用媒體音量;手機靜音/震動/勿擾時不響)。
+設定 →「結束提示音」可關閉,預設開啟。
 
 安全停止時 `AutoTradeController.stop()` 把診斷截圖檔名存進 `RunSummary.screenshotFile`;首頁用 `stopScreenshot()`(只有 `SAFETY_STOPPED` 才回傳)
 找 `diagnostics/` 裡的 png,檔案還在才顯示按鈕(15 天保存期限過了就不顯示)。懸浮鈕旁的短說明會多一行「回 App 看畫面」。
@@ -396,6 +405,17 @@ flowchart TD
 `:core`、`:recognizer` 完全不能碰)。
 
 ---
+
+### 8.1 協助工具被系統關掉(v1.0.17)
+
+App 被**強制停止**(小米清除最近工作、省電機制、使用者按強制停止)時,Android 會把它移出 `enabled_accessibility_services`
+(AOSP `AccessibilityManagerService.onPackagesForceStoppedLocked`),之後就得重新到系統設定開啟。對策:
+
+- **減少被停止**:首頁「③ 解除省電限制」;小米手機另外提醒「最近工作鎖定」與「自啟動」(狀態讀不到,所以一直顯示)。
+- **自動開回來**:`AccessibilityAutoRestore` 在 `MainActivity.onResume` 檢查,沒有在清單就把自己加回去(保留其他 App)。
+  需要 `WRITE_SECURE_SETTINGS`,只能用電腦授權一次:`adb shell pm grant com.jerry.pgautotrade.app android.permission.WRITE_SECURE_SETTINGS`
+  (小米要先開開發者選項的「USB 偵錯(安全性設定)」;覆蓋安裝會保留,移除 App 才要重做)。沒授權時不做任何事。
+  被停止的 App 不能自己醒來,所以要使用者**打開一次 App** 才會補回。
 
 ## 9. 設定值(`TradeConfig.kt` 預設)
 
