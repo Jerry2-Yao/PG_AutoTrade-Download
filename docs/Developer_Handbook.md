@@ -245,6 +245,11 @@ app/src/main/kotlin/com/jerry/pgautotrade/app/
 ### 6.3 偵測器與辨識結果
 
 - `StateDetector` = 一個狀態 + 多項檢查,**全部通過**才算符合;分數取**最弱**那一項(一個強訊號不能替另一個勉強的背書)。
+- **只比對流程上可能出現的畫面(v1.0.20)**:自動交換時 `TradeRunner.candidates` = 目前狀態 + `TradeFlow.legalNext`(含交換中隨時可能跳出的訊息),
+  `Recognizer.recognize(..., candidates)` 只跑這些偵測器;還沒確認任何狀態時(剛開始)全部比對。
+  流程上不可能出現的畫面就算長得像也不採用 → `Unknown`;真的跳到流程外(例如使用者手動離開)會一直認不出 → 30 秒 `UNKNOWN_SCREEN` 停止,期間不點擊。
+  起因:好友頁是唯一「在畫面上找綠字」的偵測器,在寶可夢列表(10-16 Redmi Note 9 Pro、10-21 朋友回報)與雙方確定後的過場畫面
+  (10-23 B 手機:下方中央圓形選單鈕被當成正中版「現場交換」)誤中而停止;反向檢查補不完。語料測試、研究工具仍全部比對。
 - `Recognizer` 的決策順序(fail-closed):
   1. 沒有候選符合 → `Unknown`
   2. 兩個以上符合 → `Unknown / AMBIGUOUS`
@@ -319,7 +324,7 @@ flowchart TD
 
 「等待對方加入」「等對方選」「已確定等對方」可能停留太短而看不到(對方比較快、或畫面一閃而過)。
 
-不在表上的轉換 → `UNEXPECTED_TRANSITION` 安全停止。
+不在表上的轉換 → `UNEXPECTED_TRANSITION` 安全停止。v1.0.20 起流程外的畫面不比對(§6.3),所以這通常只會在「下一步的畫面被認錯成另一個也可能出現的畫面」時發生。
 
 ### 7.2 狀態怎麼被「確認」:`TemporalVerifier` + `TradeObserver`
 
@@ -522,7 +527,7 @@ done = [e for e in ev if e["eventType"] == "STATE_TRANSITION" and e.get("nextSta
 | 回放測試 | `ObserverReplayTest` | 同上 | 把一整段錄製的影格依序餵給觀察器,要重建出正確的交換次數 |
 | 模組邊界 | `ModuleBoundaryTest` | 無 | 擋下違規 import |
 
-目前共 220 個測試(core 176、recognizer 44)。
+目前共 246 個測試(core 196、recognizer 50)。
 
 ### 11.2 開發方式:先寫會失敗的測試(TDD)
 
