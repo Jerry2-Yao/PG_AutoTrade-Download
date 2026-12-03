@@ -397,6 +397,24 @@ flowchart TD
 找 `diagnostics/` 裡的 png,檔案還在才顯示按鈕(15 天保存期限過了就不顯示)。懸浮鈕旁的短說明會多一行「回 App 看畫面」。
 目的:讓使用者自己看出是手機的問題(例如 MIUI 高溫提醒蓋住遊戲 → `UNKNOWN_SCREEN`),不必靠開發者讀日誌。
 
+### 7.6 GO Plus 重連模式(v1.1.0)
+
+與自動交換分開的第二個功能(首頁「模式」選擇,懸浮鈕執行目前的模式;正在跑的那個優先停止,所以不會同時跑)。
+設計:`docs/superpowers/specs/2026-12-03-goplus-reconnect-design.md`。
+
+| 層 | 檔案 | 職責 |
+|---|---|---|
+| `:recognizer` | `GoPlusRecognizer.kt` | 截圖 → `GoPlusScreen`(未連線/連線中/已連上/配對通知/配對視窗/認不出)+ 點擊位置。做法見辨識指南 §15 |
+| `:core` | `goplus/GoPlusRunner.kt` | 純邏輯流程:未連線連續 2 張才開始;每次嘗試 30 秒;點了圖示仍未連線 10 秒算失敗(B 手機搜尋時球仍是灰的,約 3 秒才跳配對視窗);同一配對畫面最多按 2 次(隔 3 秒);3 次失敗 → `GaveUp` |
+| `:app` | `auto/GoPlusController.kt` | 擷取 → 辨識 → runner → 經 `SerializedGestureExecutor` 點擊(派送前再取新影格確認,同交換) |
+
+- 懸浮鈕:監看時顯示「監看」,重連中顯示「連 n/3」。
+- 看畫面頻率:監看每 10 秒一張(`GoPlusTiming.watchIntervalMs`);`fastPolling` 時用 `AdaptiveCadence`(上限 1 秒)。
+- 每次嘗試失敗存診斷檔 `…GOPLUS_ATTEMPT_FAILED…`;3 次都失敗 → `SAFETY_STOPPED` + `StopReason.GOPLUS_RECONNECT_FAILED` → 懸浮鈕「!」+ 警示 3 聲,首頁可看停止截圖。
+- 被安全閘擋下、手勢取消 → 不算點過,繼續看畫面;手勢逾時 → 照執行器規則停止。
+- 結果摘要 `RunSummary.mode = GOPLUS`、`reconnects` = 成功重連次數(舊紀錄沒有這兩個欄位 → 視為交換)。
+- 稽核日誌 `localState` 以 `goplus/<畫面>` 記錄,嘗試失敗與重連成功記在 `STATE_TRANSITION`。
+
 ---
 
 ## 8. 安全設計
