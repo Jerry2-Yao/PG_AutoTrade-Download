@@ -409,6 +409,8 @@ flowchart TD
 | `:app` | `auto/GoPlusController.kt` | 擷取 → 辨識 → runner → 經 `SerializedGestureExecutor` 點擊(派送前再取新影格確認,同交換) |
 
 - 懸浮鈕:監看時顯示「監看」,重連中顯示「連 n/3」。
+- **螢幕關閉時暫停**(v1.1.1):`PowerManager.isInteractive` 為 false → 懸浮鈕顯示「暫停」、每秒檢查一次,`GoPlusRunner.onScreenOff()` 讓重連中的這次嘗試作廢(不算失敗);
+  螢幕打開後自動繼續監看,打開後 5 秒內等不到影格不算擷取中斷。起因:B 手機 2026-12-03 20:19 關螢幕去打團戰 → 舊版等不到新影格,以「螢幕擷取中斷」停止(擷取權限其實沒被收回)。自動交換不變(關螢幕仍會停止)。
 - 看畫面頻率:監看每 10 秒一張(`GoPlusTiming.watchIntervalMs`);`fastPolling` 時用 `AdaptiveCadence`(上限 1 秒)。
 - 每次嘗試失敗存診斷檔 `…GOPLUS_ATTEMPT_FAILED…`;3 次都失敗 → `SAFETY_STOPPED` + `StopReason.GOPLUS_RECONNECT_FAILED` → 懸浮鈕「!」+ 警示 3 聲,首頁可看停止截圖。
 - 被安全閘擋下、手勢取消 → 不算點過,繼續看畫面;手勢逾時 → 照執行器規則停止。
